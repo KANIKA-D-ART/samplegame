@@ -541,13 +541,35 @@
       ctx.fill();
     }
 
-    // Board frame
-    ctx.fillStyle = "#0d1522";
-    ctx.strokeStyle = "#22344f";
+    // Outer arena perimeter walls (top-down enclosed room)
+    ctx.fillStyle = "#1b283d";
+    ctx.strokeStyle = "#334c70";
     ctx.lineWidth = 2;
-    roundRect(OFFSET_X - 4, OFFSET_Y - 4, BOARD_W + 8, BOARD_H + 8, 12);
+    roundRect(OFFSET_X - 14, OFFSET_Y - 14, BOARD_W + 28, BOARD_H + 28, 14);
     ctx.fill();
     ctx.stroke();
+
+    // Inner recessed floor border
+    ctx.fillStyle = "#0b121e";
+    ctx.strokeStyle = "#263a57";
+    ctx.lineWidth = 2;
+    roundRect(OFFSET_X - 2, OFFSET_Y - 2, BOARD_W + 4, BOARD_H + 4, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Perimeter corner rivets for tactical readability
+    const corners = [
+      [OFFSET_X - 8, OFFSET_Y - 8],
+      [OFFSET_X + BOARD_W + 8, OFFSET_Y - 8],
+      [OFFSET_X - 8, OFFSET_Y + BOARD_H + 8],
+      [OFFSET_X + BOARD_W + 8, OFFSET_Y + BOARD_H + 8],
+    ];
+    ctx.fillStyle = "#48658f";
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Draw grid tiles
     const showVision = mode === "study" || mode === "caught" || pulseTimer > 0;
@@ -568,19 +590,16 @@
         ctx.fillStyle = (x + y) % 2 === 0 ? "#131e30" : "#101a2a";
         ctx.fillRect(px + 1, py + 1, TILE - 2, TILE - 2);
 
-        // Walls
-        if (walls.has(k)) {
-          ctx.fillStyle = "#233146";
-          roundRect(px + 4, py + 4, TILE - 8, TILE - 8, 8);
+        // Subtle center dot on walkable tiles for crisp grid readability
+        if (!walls.has(k)) {
+          ctx.fillStyle = "rgba(148, 163, 184, 0.11)";
+          ctx.beginPath();
+          ctx.arc(px + TILE / 2, py + TILE / 2, 1.5, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = "#2e405b";
-          roundRect(px + 4, py + 4, TILE - 8, TILE - 18, 8);
-          ctx.fill();
-          continue;
         }
 
         // Guard danger zone overlay
-        if (dangerTiles.has(k) && (showVision || revealedDanger.has(k))) {
+        if (!walls.has(k) && dangerTiles.has(k) && (showVision || revealedDanger.has(k))) {
           const alpha = revealedDanger.has(k) ? 0.55 : visionAlpha;
           ctx.fillStyle = `rgba(244, 63, 94, ${alpha})`;
           roundRect(px + 3, py + 3, TILE - 6, TILE - 6, 6);
@@ -590,6 +609,44 @@
           roundRect(px + 3, py + 3, TILE - 6, TILE - 6, 6);
           ctx.stroke();
         }
+      }
+    }
+
+    // Draw interior walls & sight-blocking obstacles with cast shadows and bevels
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const k = keyOf(x, y);
+        if (!walls.has(k)) continue;
+        const px = OFFSET_X + x * TILE;
+        const py = OFFSET_Y + y * TILE;
+
+        // Ground shadow to emphasize solid height
+        ctx.fillStyle = "rgba(3, 7, 14, 0.55)";
+        roundRect(px + 7, py + 9, TILE - 8, TILE - 8, 8);
+        ctx.fill();
+
+        // Wall base
+        ctx.fillStyle = "#1e2c40";
+        ctx.strokeStyle = "#3b5478";
+        ctx.lineWidth = 1.5;
+        roundRect(px + 3, py + 3, TILE - 6, TILE - 6, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        // Beveled top cap
+        ctx.fillStyle = "#2d415e";
+        roundRect(px + 5, py + 4, TILE - 10, TILE - 16, 6);
+        ctx.fill();
+
+        // Inner panel detail (cross brace / sight-block cue)
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(px + 13, py + 12);
+        ctx.lineTo(px + TILE - 13, py + TILE - 20);
+        ctx.moveTo(px + TILE - 13, py + 12);
+        ctx.lineTo(px + 13, py + TILE - 20);
+        ctx.stroke();
       }
     }
 
