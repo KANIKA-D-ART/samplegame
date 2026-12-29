@@ -696,7 +696,10 @@
 
   function startLevel(lvl) {
     level = lvl;
+    lastKnownPos = null;
     timedHazards = [];
+    particles = [];
+    floats = [];
     if (lvl === 1) {
       setupTutorialLevel();
     } else if (lvl === 2) {
@@ -1680,6 +1683,33 @@
       ctx.fillText(f.text, f.x, f.y);
     }
     ctx.globalAlpha = 1;
+
+    // Crisp in-canvas level transition banner when a level is cleared
+    if (mode === "cleared") {
+      ctx.save();
+      ctx.fillStyle = "rgba(7, 11, 18, 0.58)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const bx = canvas.width / 2 - 175;
+      const by = canvas.height / 2 - 48;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 2.5;
+      roundRect(bx, by, 350, 96, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#34d399";
+      ctx.font = "800 22px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`LEVEL ${level} COMPLETE!`, canvas.width / 2, canvas.height / 2 - 16);
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "600 13px Segoe UI, sans-serif";
+      ctx.fillText(`Entering Level ${level + 1}...`, canvas.width / 2, canvas.height / 2 + 18);
+      ctx.restore();
+    }
 
     ctx.restore();
   }
