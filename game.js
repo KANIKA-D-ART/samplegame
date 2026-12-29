@@ -449,26 +449,111 @@
     }
   }
 
-  // Check if a circle at (cx, cy) with radius r overlaps any wall or leaves the arena
-  function hitsWallOrBounds(cx, cy, r) {
-    if (cx - r < 0 || cx + r > COLS || cy - r < 0 || cy + r > ROWS) return true;
-    const minX = Math.floor(cx - r);
-    const maxX = Math.floor(cx + r);
-    const minY = Math.floor(cy - r);
-    const maxY = Math.floor(cy + r);
-    for (let ty = minY; ty <= maxY; ty++) {
-      for (let tx = minX; tx <= maxX; tx++) {
-        if (!walls.has(keyOf(tx, ty))) continue;
-        // Closest point on wall AABB [tx, tx+1] x [ty, ty+1]
-        const closestX = Math.max(tx, Math.min(cx, tx + 1));
-        const closestY = Math.max(ty, Math.min(cy, ty + 1));
-        const dx = cx - closestX;
-        const dy = cy - closestY;
-        if (dx * dx + dy * dy < r * r) return true;
+  // Reusable collision utilities for player, guards, walls, obstacles, and future hazards
+  const GUARD_RADIUS = 0.27;
+  const Collision = {
+    // Returns { hit, nx, ny, depth } where (nx, ny) points from the rect out toward the circle
+    circleVsAABB(cx, cy, r, rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(cx, rx + rw));
+      const closestY = Math.max(ry, Math.min(cy, ry + rh));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      const distSq = dx * dx + dy * dy;
+      if (distSq >= r * r) return { hit: false, nx: 0, ny: 0, depth: 0 };
+
+      const dist = Math.sqrt(distSq);
+      if (dist > 1e-6) {
+        return { hit: true, nx: dx / dist, ny: dy / dist, depth: r - dist };
       }
-    }
-    return false;
-  }
+
+      // Circle center is inside the AABB: push out along the shallowest axis
+      const left = cx - rx;
+      const right = rx + rw - cx;
+      const top = cy - ry;
+      const bottom = ry + rh - cy;
+      const minEdge = Math.min(left, right, top, bottom);
+      if (minEdge === left) return { hit: true, nx: -1, ny: 0, depth: r + left };
+      if (minEdge === right) return { hit: true, nx: 1, ny: 0, depth: r + right };
+      if (minEdge === top) return { hit: true, nx: 0, ny: -1, depth: r + top };
+      return { hit: true, nx: 0, ny: 1, depth: r + bottom };
+    },
+
+    // Returns { hit, nx, ny, depth, dist } where (nx, ny) points from B toward A
+    circleVsCircle(ax, ay, ar, bx, by, br) {
+      const dx = ax - bx;
+      const dy = ay - by;
+      const distSq = dx * dx + dy * dy;
+      const minDist = ar + br;
+      if (distSq >= minDist * minDist) return { hit: false, nx: 0, ny: 0, depth: 0, dist: Math.sqrt(distSq) };
+      const dist = Math.sqrt(distSq);
+      if (dist > 1e-6) {
+        return { hit: true, nx: dx / dist, ny: dy / dist, depth: minDist - dist, dist };
+      }
+      return { hit: true, nx: 1, ny: 0, depth: minDist, dist: 0 };
+    },
+
+    // Resolves a circular entity against arena boundaries and solid tile obstacles
+    resolveAgainstWallsAndBounds(entity, r, solidSet = walls) {
+      let hitBounds = false;
+      const contacts = [];
+
+      // Arena boundary clamping
+      if (entity.x - r < 0) {
+        entity.x = r;
+        hitBounds = true;
+        contacts.push({ type: "bounds", nx: 1, ny: 0 });
+      } else if (entity.x + r > COLS) {
+        entity.x = COLS - r;
+        hitBounds = true;
+        contacts.push({ type: "bounds", nx: -1, ny: 0 });
+      }
+      if (entity.y - r < 0) {
+        entity.y = r;
+        hitBounds = true;
+        contacts.push({ type: "bounds", nx: 0, ny: 1 });
+      } else if (entity.y + r > ROWS) {
+        entity.y = ROWS - r;
+        hitBounds = true;
+        contacts.push({ type: "bounds", nx: 0, ny: -1 });
+      }
+
+      // Check neighboring solid wall/obstacle tiles
+      const minX = Math.floor(entity.x - r);
+      const maxX = Math.floor(entity.x + r);
+      const minY = Math.floor(entity.y - r);
+      const maxY = Math.floor(entity.y + r);
+      for (let ty = minY; ty <= maxY; ty++) {
+        for (let tx = minX; tx <= maxX; tx++) {
+          if (!solidSet.has(keyOf(tx, ty))) continue;
+          const res = this.circleVsAABB(entity.x, entity.y, r, tx, ty, 1, 1);
+          if (res.hit) {
+            entity.x += res.nx * res.depth;
+            entity.y += res.ny * res.depth;
+            contacts.push({ type: "wall", tx, ty, nx: res.nx, ny: res.ny, depth: res.depth });
+          }
+        }
+      }
+
+      return { hit: hitBounds || contacts.length > 0, hitBounds, contacts };
+    },
+
+    // Reusable check for player/entity colliding with any guard
+    checkGuards(cx, cy, r, guardList = guards) {
+      for (const g of guardList) {
+        const res = this.circleVsCircle(cx, cy, r, g.x + 0.5, g.y + 0.5, GUARD_RADIUS);
+        if (res.hit) return { hit: true, guard: g, nx: res.nx, ny: res.ny, depth: res.depth };
+      }
+      return { hit: false, guard: null, nx: 0, ny: 0, depth: 0 };
+    },
+
+    // Reusable check for stepping into a hazardous tile (watch zones, traps, lasers, etc.)
+    checkHazardTile(cx, cy, hazardSet = dangerTiles) {
+      const tx = Math.floor(cx);
+      const ty = Math.floor(cy);
+      const k = keyOf(tx, ty);
+      return hazardSet.has(k) ? { hit: true, tx, ty, key: k } : { hit: false, tx, ty, key: k };
+    },
+  };
 
   function updatePlayerMovement(dt) {
     if (mode !== "stealth") return;
@@ -486,30 +571,39 @@
     player.angle = Math.atan2(my, mx);
 
     const step = PLAYER_SPEED * dt;
-    // Resolve X and Y separately so player slides smoothly along walls
-    const nextX = player.x + mx * step;
-    if (!hitsWallOrBounds(nextX, player.y, PLAYER_RADIUS)) {
-      player.x = nextX;
-    }
-    const nextY = player.y + my * step;
-    if (!hitsWallOrBounds(player.x, nextY, PLAYER_RADIUS)) {
-      player.y = nextY;
-    }
+    player.x += mx * step;
+    player.y += my * step;
 
-    const tx = Math.floor(player.x);
-    const ty = Math.floor(player.y);
-    const k = keyOf(tx, ty);
+    // Resolve player vs walls, obstacles, and arena boundaries with directional separation
+    Collision.resolveAgainstWallsAndBounds(player, PLAYER_RADIUS, walls);
 
-    // Check danger zone
-    if (dangerTiles.has(k)) {
+    // Check direct collision with guards
+    const guardHit = Collision.checkGuards(player.x, player.y, PLAYER_RADIUS, guards);
+    if (guardHit.hit) {
       mode = "caught";
-      revealedDanger.add(k);
+      const gk = keyOf(guardHit.guard.x, guardHit.guard.y);
+      revealedDanger.add(gk);
       phaseTransitionTimer = 1.15;
       shakeTimer = 0.35;
       lives--;
       sfx.caught();
-      spawnParticles(tx, ty, "#f43f5e", 22);
-      spawnFloat(tx, ty, "SPOTTED!", "#f43f5e");
+      spawnParticles(guardHit.guard.x, guardHit.guard.y, "#f43f5e", 22);
+      spawnFloat(guardHit.guard.x, guardHit.guard.y, "CAUGHT!", "#f43f5e");
+      updateHUD();
+      return;
+    }
+
+    // Check danger/hazard zone
+    const hazardHit = Collision.checkHazardTile(player.x, player.y, dangerTiles);
+    if (hazardHit.hit) {
+      mode = "caught";
+      revealedDanger.add(hazardHit.key);
+      phaseTransitionTimer = 1.15;
+      shakeTimer = 0.35;
+      lives--;
+      sfx.caught();
+      spawnParticles(hazardHit.tx, hazardHit.ty, "#f43f5e", 22);
+      spawnFloat(hazardHit.tx, hazardHit.ty, "SPOTTED!", "#f43f5e");
       updateHUD();
       return;
     }
