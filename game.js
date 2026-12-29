@@ -595,10 +595,67 @@
     };
   }
 
+  function setupLevel2() {
+    // Hand-crafted Level 2 Arena: tighter corridors, more cover obstacles, and guard memory
+    walls = new Set([
+      "2,1", "2,2", "2,4", "2,5", // Left baffle wall
+      "4,0", "4,1", "4,3",        // Upper choke & center island
+      "5,3", "5,5", "5,6",        // Center-bottom divider
+      "7,1", "7,2", "7,4",        // Right cover pillars
+    ]);
+
+    // One stationary lookout guard whose watch zone must be memorized during the study phase
+    guards = [
+      { x: 3, y: 5, dx: 1, dy: 0, range: 2, vision: [] },
+    ];
+    dangerTiles = new Set();
+    revealedDanger = new Set();
+    guards.forEach((g) => {
+      g.vision = buildGuardVision(g);
+      g.vision.forEach((v) => dangerTiles.add(keyOf(v.x, v.y)));
+    });
+
+    player = { x: 0.5, y: 3.5, vx: 0.5, vy: 3.5, angle: 0, hasKey: false };
+    keyPos = { x: 6, y: 1 };
+    exitPos = { x: 9, y: 5 };
+
+    // Faster patrolling guard weaving around the central obstacles
+    const level2Route = [
+      { x: 3, y: 2 },
+      { x: 6, y: 2 },
+      { x: 6, y: 4 },
+      { x: 8, y: 4 },
+      { x: 8, y: 2 },
+      { x: 6, y: 2 },
+      { x: 3, y: 2 },
+      { x: 3, y: 4 },
+    ];
+    patrolGuard = {
+      startX: level2Route[0].x,
+      startY: level2Route[0].y,
+      x: level2Route[0].x + 0.5,
+      y: level2Route[0].y + 0.5,
+      speed: 1.75,
+      investigateSpeed: 2.25,
+      angle: 0,
+      baseAngle: 0,
+      pauseTimer: 0,
+      pauseDuration: 0.75,
+      searchTimer: 0,
+      searchDuration: 2.4,
+      scanning: false,
+      state: "patrol",
+      route: level2Route,
+      routeIndex: 1,
+    };
+  }
+
   function startLevel(lvl) {
     level = lvl;
     if (lvl === 1) {
       setupTutorialLevel();
+    } else if (lvl === 2) {
+      setupLevel2();
     } else {
       generateLevel(lvl);
       buildPatrolRoute(lvl);
