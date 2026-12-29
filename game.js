@@ -107,6 +107,22 @@
 
   let walls = new Set();
   let guards = []; // { x, y, dx, dy, range, vision: [{x,y}] }
+  // Dedicated patrolling guard with starting position, speed, and looping patrol route
+  let patrolGuard = {
+    startX: 2,
+    startY: 1,
+    x: 2.5,
+    y: 1.5,
+    speed: 1.55,
+    angle: 0,
+    route: [
+      { x: 2, y: 1 },
+      { x: 7, y: 1 },
+      { x: 7, y: 5 },
+      { x: 2, y: 5 },
+    ],
+    routeIndex: 1,
+  };
   let dangerTiles = new Set();
   let revealedDanger = new Set();
   let player = { x: 0, y: 0, vx: 0, vy: 0, angle: 0, hasKey: false };
@@ -312,9 +328,90 @@
     sfx.ready();
   }
 
+  function buildPatrolRoute(lvl) {
+    // Pick a clean rectangular patrol route avoiding walls when possible
+    const baseRoute = [
+      { x: 2, y: 1 },
+      { x: 7, y: 1 },
+      { x: 7, y: 5 },
+      { x: 2, y: 5 },
+    ];
+    // Clear any walls directly on the patrol path so the guard can always walk it
+    for (const wp of baseRoute) {
+      walls.delete(keyOf(wp.x, wp.y));
+    }
+    const minX = 2;
+    const maxX = 7;
+    const minY = 1;
+    const maxY = 5;
+    for (let x = minX; x <= maxX; x++) {
+      walls.delete(keyOf(x, minY));
+      walls.delete(keyOf(x, maxY));
+    }
+    for (let y = minY; y <= maxY; y++) {
+      walls.delete(keyOf(minX, y));
+      walls.delete(keyOf(maxX, y));
+    }
+    patrolGuard = {
+      startX: baseRoute[0].x,
+      startY: baseRoute[0].y,
+      x: baseRoute[0].x + 0.5,
+      y: baseRoute[0].y + 0.5,
+      speed: 1.45 + Math.min(lvl - 1, 6) * 0.18,
+      angle: 0,
+      route: baseRoute,
+      routeIndex: 1,
+    };
+  }
+
+  function updatePatrolGuard(dt) {
+    if (mode !== "study" && mode !== "stealth") return;
+    if (!patrolGuard.route.length) return;
+    const target = patrolGuard.route[patrolGuard.routeIndex];
+    const tx = target.x + 0.5;
+    const ty = target.y + 0.5;
+    const dx = tx - patrolGuard.x;
+    const dy = ty - patrolGuard.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 0.04) {
+      patrolGuard.x = tx;
+      patrolGuard.y = ty;
+      patrolGuard.routeIndex = (patrolGuard.routeIndex + 1) % patrolGuard.route.length;
+    } else {
+      const step = Math.min(dist, patrolGuard.speed * dt);
+      patrolGuard.x += (dx / dist) * step;
+      patrolGuard.y += (dy / dist) * step;
+      patrolGuard.angle = Math.atan2(dy, dx);
+    }
+
+    // Check direct collision between moving patrol guard and player during stealth
+    if (mode === "stealth") {
+      const hit = Collision.circleVsCircle(
+        player.x,
+        player.y,
+        PLAYER_RADIUS,
+        patrolGuard.x,
+        patrolGuard.y,
+        GUARD_RADIUS
+      );
+      if (hit.hit) {
+        mode = "caught";
+        phaseTransitionTimer = 1.15;
+        shakeTimer = 0.35;
+        lives--;
+        sfx.caught();
+        spawnParticles(Math.floor(patrolGuard.x), Math.floor(patrolGuard.y), "#f43f5e", 22);
+        spawnFloat(Math.floor(patrolGuard.x), Math.floor(patrolGuard.y), "CAUGHT!", "#f43f5e");
+        updateHUD();
+      }
+    }
+  }
+
   function startLevel(lvl) {
     level = lvl;
     generateLevel(lvl);
+    buildPatrolRoute(lvl);
     startStudyPhase();
   }
 
@@ -922,6 +1019,55 @@
       ctx.restore();
     }
 
+    // Draw visible patrol area & route for the patrolling guard
+    if (patrolGuard.route.length >= 2) {
+      const xs = patrolGuard.route.map((p) => p.x);
+      const ys = patrolGuard.route.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      // Subtle shaded patrol area outline
+      ctx.save();
+      ctx.fillStyle = "rgba(251, 146, 60, 0.05)";
+      roundRect(
+        OFFSET_X + minX * TILE + 6,
+        OFFSET_Y + minY * TILE + 6,
+        (maxX - minX + 1) * TILE - 12,
+        (maxY - minY + 1) * TILE - 12,
+        10
+      );
+      ctx.fill();
+
+      // Dashed patrol route loop
+      ctx.strokeStyle = "rgba(251, 146, 60, 0.52)";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      patrolGuard.route.forEach((wp, i) => {
+        const wx = OFFSET_X + (wp.x + 0.5) * TILE;
+        const wy = OFFSET_Y + (wp.y + 0.5) * TILE;
+        if (i === 0) ctx.moveTo(wx, wy);
+        else ctx.lineTo(wx, wy);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Waypoint markers
+      for (let i = 0; i < patrolGuard.route.length; i++) {
+        const wp = patrolGuard.route[i];
+        const wx = OFFSET_X + (wp.x + 0.5) * TILE;
+        const wy = OFFSET_Y + (wp.y + 0.5) * TILE;
+        ctx.fillStyle = i === 0 ? "#fbbf24" : "rgba(251, 146, 60, 0.85)";
+        ctx.beginPath();
+        ctx.arc(wx, wy, i === 0 ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Draw player (continuous position with facing indicator)
     {
       const px = OFFSET_X + player.x * TILE;
@@ -961,6 +1107,41 @@
       ctx.restore();
     }
 
+    // Draw moving patrol guard sprite/shape
+    {
+      const gx = OFFSET_X + patrolGuard.x * TILE;
+      const gy = OFFSET_Y + patrolGuard.y * TILE;
+      ctx.save();
+      ctx.translate(gx, gy);
+
+      // Soft alert halo around patrolling guard
+      ctx.fillStyle = "rgba(249, 115, 22, 0.16)";
+      ctx.beginPath();
+      ctx.arc(0, 0, GUARD_RADIUS * TILE + 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Guard body
+      ctx.fillStyle = "#f97316";
+      ctx.strokeStyle = "#ffedd5";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, GUARD_RADIUS * TILE, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Facing direction visor
+      ctx.rotate(patrolGuard.angle);
+      ctx.fillStyle = "#fff7ed";
+      ctx.beginPath();
+      ctx.moveTo(GUARD_RADIUS * TILE - 3, 0);
+      ctx.lineTo(2, -6);
+      ctx.lineTo(2, 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
     // Draw particles
     for (const p of particles) {
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
@@ -992,6 +1173,8 @@
 
     // Continuous smooth player movement & wall/bounds collision
     updatePlayerMovement(dt);
+    // Moving patrol guard along its route
+    updatePatrolGuard(dt);
 
     if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
     if (pulseTimer > 0) pulseTimer = Math.max(0, pulseTimer - dt);
