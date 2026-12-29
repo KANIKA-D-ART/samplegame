@@ -915,8 +915,9 @@
       updateHUD();
     }
 
-    // Exit reached with key
-    if (player.hasKey && Math.hypot(player.x - (exitPos.x + 0.5), player.y - (exitPos.y + 0.5)) < 0.52) {
+    // Exit reached (Level 1 tutorial exit is always open; Level 2+ requires the key)
+    const exitUnlocked = level === 1 || player.hasKey;
+    if (exitUnlocked && Math.hypot(player.x - (exitPos.x + 0.5), player.y - (exitPos.y + 0.5)) < 0.52) {
       mode = "cleared";
       phaseTransitionTimer = 1.15;
       const bonus = 150 + level * 50 + pulsesLeft * 40;
@@ -1142,7 +1143,7 @@
     {
       const ex = OFFSET_X + exitPos.x * TILE + TILE / 2;
       const ey = OFFSET_Y + exitPos.y * TILE + TILE / 2;
-      const unlocked = player.hasKey;
+      const unlocked = level === 1 || player.hasKey;
       const glow = 0.2 + 0.12 * Math.sin(time * 5);
 
       ctx.fillStyle = unlocked ? `rgba(52, 211, 153, ${glow + 0.15})` : "rgba(100, 116, 139, 0.16)";
@@ -1491,9 +1492,7 @@
       }
 
       // Clear objective banner along the bottom of the board frame
-      const objText = !player.hasKey
-        ? "OBJECTIVE: Move with WASD/Arrows • Hide behind walls • Grab the KEY"
-        : "OBJECTIVE: Key acquired! Slip past the guard to the EXIT";
+      const objText = "OBJECTIVE: Avoid the guard and reach the glowing green EXIT";
       ctx.fillStyle = "rgba(11, 18, 30, 0.9)";
       roundRect(OFFSET_X + 90, OFFSET_Y + BOARD_H + 18, BOARD_W - 180, 22, 6);
       ctx.fill();
