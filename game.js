@@ -109,7 +109,10 @@
   let guards = []; // { x, y, dx, dy, range, vision: [{x,y}] }
   let dangerTiles = new Set();
   let revealedDanger = new Set();
-  let player = { x: 0, y: 0, vx: 0, vy: 0, hasKey: false };
+  let player = { x: 0, y: 0, vx: 0, vy: 0, angle: 0, hasKey: false };
+  const PLAYER_RADIUS = 0.25; // in grid units
+  const PLAYER_SPEED = 4.2; // tiles per second
+  const keys = new Set();
   let keyPos = { x: 0, y: 0 };
   let exitPos = { x: 0, y: 0 };
   let particles = [];
@@ -275,7 +278,7 @@
       // Verify full safe path: start -> key -> exit
       const blocked = new Set([...walls, ...dangerTiles]);
       if (guards.length >= Math.min(2, guardCount) && hasPath(start, kPos, blocked) && hasPath(kPos, exit, blocked)) {
-        player = { x: start.x, y: start.y, vx: start.x, vy: start.y, hasKey: false };
+        player = { x: start.x + 0.5, y: start.y + 0.5, vx: start.x + 0.5, vy: start.y + 0.5, angle: 0, hasKey: false };
         keyPos = kPos;
         exitPos = exit;
         return;
@@ -293,7 +296,7 @@
       g.vision = buildGuardVision(g);
       g.vision.forEach((v) => dangerTiles.add(keyOf(v.x, v.y)));
     });
-    player = { x: 0, y: 3, vx: 0, vy: 3, hasKey: false };
+    player = { x: 0.5, y: 3.5, vx: 0.5, vy: 3.5, angle: 0, hasKey: false };
     keyPos = { x: 5, y: 4 };
     exitPos = { x: 9, y: 3 };
   }
@@ -446,6 +449,96 @@
     }
   }
 
+  // Check if a circle at (cx, cy) with radius r overlaps any wall or leaves the arena
+  function hitsWallOrBounds(cx, cy, r) {
+    if (cx - r < 0 || cx + r > COLS || cy - r < 0 || cy + r > ROWS) return true;
+    const minX = Math.floor(cx - r);
+    const maxX = Math.floor(cx + r);
+    const minY = Math.floor(cy - r);
+    const maxY = Math.floor(cy + r);
+    for (let ty = minY; ty <= maxY; ty++) {
+      for (let tx = minX; tx <= maxX; tx++) {
+        if (!walls.has(keyOf(tx, ty))) continue;
+        // Closest point on wall AABB [tx, tx+1] x [ty, ty+1]
+        const closestX = Math.max(tx, Math.min(cx, tx + 1));
+        const closestY = Math.max(ty, Math.min(cy, ty + 1));
+        const dx = cx - closestX;
+        const dy = cy - closestY;
+        if (dx * dx + dy * dy < r * r) return true;
+      }
+    }
+    return false;
+  }
+
+  function updatePlayerMovement(dt) {
+    if (mode !== "stealth") return;
+    let mx = 0;
+    let my = 0;
+    if (keys.has("w") || keys.has("arrowup")) my -= 1;
+    if (keys.has("s") || keys.has("arrowdown")) my += 1;
+    if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
+    if (keys.has("d") || keys.has("arrowright")) mx += 1;
+    if (mx === 0 && my === 0) return;
+
+    const len = Math.hypot(mx, my);
+    mx /= len;
+    my /= len;
+    player.angle = Math.atan2(my, mx);
+
+    const step = PLAYER_SPEED * dt;
+    // Resolve X and Y separately so player slides smoothly along walls
+    const nextX = player.x + mx * step;
+    if (!hitsWallOrBounds(nextX, player.y, PLAYER_RADIUS)) {
+      player.x = nextX;
+    }
+    const nextY = player.y + my * step;
+    if (!hitsWallOrBounds(player.x, nextY, PLAYER_RADIUS)) {
+      player.y = nextY;
+    }
+
+    const tx = Math.floor(player.x);
+    const ty = Math.floor(player.y);
+    const k = keyOf(tx, ty);
+
+    // Check danger zone
+    if (dangerTiles.has(k)) {
+      mode = "caught";
+      revealedDanger.add(k);
+      phaseTransitionTimer = 1.15;
+      shakeTimer = 0.35;
+      lives--;
+      sfx.caught();
+      spawnParticles(tx, ty, "#f43f5e", 22);
+      spawnFloat(tx, ty, "SPOTTED!", "#f43f5e");
+      updateHUD();
+      return;
+    }
+
+    // Key pickup
+    if (!player.hasKey && Math.hypot(player.x - (keyPos.x + 0.5), player.y - (keyPos.y + 0.5)) < 0.48) {
+      player.hasKey = true;
+      score += 100;
+      sfx.key();
+      spawnParticles(keyPos.x, keyPos.y, "#fbbf24", 18);
+      spawnFloat(keyPos.x, keyPos.y, "+100 KEY", "#fbbf24");
+      saveBest();
+      updateHUD();
+    }
+
+    // Exit reached with key
+    if (player.hasKey && Math.hypot(player.x - (exitPos.x + 0.5), player.y - (exitPos.y + 0.5)) < 0.52) {
+      mode = "cleared";
+      phaseTransitionTimer = 1.15;
+      const bonus = 150 + level * 50 + pulsesLeft * 40;
+      score += bonus;
+      saveBest();
+      sfx.win();
+      spawnParticles(exitPos.x, exitPos.y, "#34d399", 26);
+      spawnFloat(exitPos.x, exitPos.y, `+${bonus} CLEAR!`, "#34d399");
+      updateHUD();
+    }
+  }
+
   // Input handling
   window.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();
@@ -460,12 +553,17 @@
       startNewGame();
       return;
     }
-    if (key === "w" || key === "arrowup") movePlayer(0, -1);
-    else if (key === "s" || key === "arrowdown") movePlayer(0, 1);
-    else if (key === "a" || key === "arrowleft") movePlayer(-1, 0);
-    else if (key === "d" || key === "arrowright") movePlayer(1, 0);
-    else if (key === " ") triggerPulse();
+    keys.add(key);
+    if (key === " ") triggerPulse();
     else if (key === "r") restartCurrentLevel();
+  });
+
+  window.addEventListener("keyup", (e) => {
+    keys.delete(e.key.toLowerCase());
+  });
+
+  window.addEventListener("blur", () => {
+    keys.clear();
   });
 
   canvas.addEventListener("click", (e) => {
@@ -730,28 +828,40 @@
       ctx.restore();
     }
 
-    // Draw player (smoothly interpolated)
+    // Draw player (continuous position with facing indicator)
     {
-      const px = OFFSET_X + player.vx * TILE + TILE / 2;
-      const py = OFFSET_Y + player.vy * TILE + TILE / 2;
+      const px = OFFSET_X + player.x * TILE;
+      const py = OFFSET_Y + player.y * TILE;
       ctx.save();
       ctx.translate(px, py);
       ctx.shadowColor = "rgba(56, 189, 248, 0.65)";
       ctx.shadowBlur = 14;
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();
-      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.arc(0, 0, PLAYER_RADIUS * TILE, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#e0f2fe";
       ctx.lineWidth = 2.5;
       ctx.stroke();
+
+      // Facing chevron so direction is always readable
+      ctx.save();
+      ctx.rotate(player.angle);
+      ctx.fillStyle = "#e0f2fe";
+      ctx.beginPath();
+      ctx.moveTo(PLAYER_RADIUS * TILE - 3, 0);
+      ctx.lineTo(2, -5.5);
+      ctx.lineTo(2, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
 
       // Key halo indicator on player
       if (player.hasKey) {
         ctx.strokeStyle = "#fbbf24";
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(0, 0, 21, 0, Math.PI * 2);
+        ctx.arc(0, 0, PLAYER_RADIUS * TILE + 5, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
@@ -786,9 +896,8 @@
     lastTs = ts;
     time += dt;
 
-    // Smooth player visual position
-    player.vx += (player.x - player.vx) * Math.min(1, dt * 18);
-    player.vy += (player.y - player.vy) * Math.min(1, dt * 18);
+    // Continuous smooth player movement & wall/bounds collision
+    updatePlayerMovement(dt);
 
     if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
     if (pulseTimer > 0) pulseTimer = Math.max(0, pulseTimer - dt);
