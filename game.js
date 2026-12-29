@@ -677,14 +677,21 @@
       phaseDisplay.classList.add("study");
       hintText.textContent = "Memorize every red watch zone before the lights dim!";
     } else if (mode === "stealth") {
-      phaseDisplay.textContent = player.hasKey ? "ESCAPE!" : "SNEAK";
-      phaseDisplay.classList.add("stealth");
-      hintText.textContent = player.hasKey
-        ? "Key acquired! Reach the glowing green exit."
-        : "Grab the golden key while avoiding the remembered watch zones.";
+      if (patrolGuard.state === "investigate" || patrolGuard.state === "search") {
+        phaseDisplay.textContent = "SEARCHING";
+        phaseDisplay.classList.add("searching");
+        hintText.textContent = "Guard is investigating your last known location — stay out of sight!";
+      } else {
+        phaseDisplay.textContent = "HIDDEN";
+        phaseDisplay.classList.add("stealth");
+        hintText.textContent = player.hasKey
+          ? "Hidden with key! Slip to the glowing green exit."
+          : "Hidden. Grab the golden key while staying out of the guard's cone.";
+      }
     } else if (mode === "caught") {
-      phaseDisplay.textContent = "ALERT!";
-      hintText.textContent = "Guard spotlight triggered!";
+      phaseDisplay.textContent = "SPOTTED!";
+      phaseDisplay.classList.add("spotted");
+      hintText.textContent = "Spotted! Guard locked onto your position.";
     } else if (mode === "cleared") {
       phaseDisplay.textContent = "CLEARED";
       hintText.textContent = "Smooth infiltration. Next floor incoming...";
@@ -1269,29 +1276,31 @@
 
       // Raycasted field-of-view cone clipped cleanly against walls and obstacles
       {
-        const maxDist = patrolGuard.scanning ? 2.3 : 1.95;
-        const halfFov = patrolGuard.scanning ? 0.52 : 0.42;
+        const isAlerted = mode === "caught";
+        const isSearching =
+          patrolGuard.state === "investigate" || patrolGuard.state === "search" || patrolGuard.scanning;
+        const maxDist = isSearching ? 2.3 : 1.95;
+        const halfFov = isSearching ? 0.52 : 0.42;
         const rays = 32;
         const coneGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, maxDist * TILE);
-        if (mode === "caught") {
-          coneGrad.addColorStop(0, "rgba(244, 63, 94, 0.52)");
-          coneGrad.addColorStop(1, "rgba(244, 63, 94, 0.06)");
-        } else if (patrolGuard.scanning) {
-          coneGrad.addColorStop(0, "rgba(251, 191, 36, 0.44)");
-          coneGrad.addColorStop(1, "rgba(251, 191, 36, 0.04)");
+        if (isAlerted) {
+          coneGrad.addColorStop(0, "rgba(244, 63, 94, 0.58)");
+          coneGrad.addColorStop(1, "rgba(244, 63, 94, 0.08)");
+        } else if (isSearching) {
+          coneGrad.addColorStop(0, "rgba(251, 191, 36, 0.48)");
+          coneGrad.addColorStop(1, "rgba(251, 191, 36, 0.05)");
         } else {
-          coneGrad.addColorStop(0, "rgba(249, 115, 22, 0.36)");
-          coneGrad.addColorStop(1, "rgba(249, 115, 22, 0.03)");
+          coneGrad.addColorStop(0, "rgba(52, 211, 153, 0.24)");
+          coneGrad.addColorStop(1, "rgba(249, 115, 22, 0.04)");
         }
 
         ctx.fillStyle = coneGrad;
-        ctx.strokeStyle =
-          mode === "caught"
-            ? "rgba(244, 63, 94, 0.65)"
-            : patrolGuard.scanning
-              ? "rgba(251, 191, 36, 0.45)"
-              : "rgba(249, 115, 22, 0.32)";
-        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = isAlerted
+          ? "rgba(244, 63, 94, 0.75)"
+          : isSearching
+            ? "rgba(251, 191, 36, 0.55)"
+            : "rgba(52, 211, 153, 0.35)";
+        ctx.lineWidth = isAlerted ? 2 : 1.25;
         ctx.beginPath();
         ctx.moveTo(0, 0);
         for (let i = 0; i <= rays; i++) {

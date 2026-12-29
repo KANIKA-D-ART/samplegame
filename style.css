@@ -92,8 +92,28 @@ body {
 }
 
 .pill.phase-pill.stealth {
-  color: var(--accent);
-  border-color: rgba(56, 189, 248, 0.55);
+  color: var(--safe);
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(6, 78, 59, 0.45);
+}
+
+.pill.phase-pill.searching {
+  color: var(--gold);
+  border-color: rgba(251, 191, 36, 0.7);
+  background: rgba(120, 53, 15, 0.45);
+  animation: pulseBadge 1s ease-in-out infinite;
+}
+
+.pill.phase-pill.spotted {
+  color: #ffe4e6;
+  border-color: rgba(244, 63, 94, 0.85);
+  background: rgba(159, 18, 57, 0.7);
+  animation: pulseBadge 0.45s ease-in-out infinite;
+}
+
+@keyframes pulseBadge {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.3); }
 }
 
 .pill.lives-pill {
