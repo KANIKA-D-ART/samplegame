@@ -127,6 +127,8 @@
   let lastKnownPos = null; // { x, y, timestamp }
   let dangerTiles = new Set();
   let revealedDanger = new Set();
+  // Repeating timed danger zones (e.g., cycling security lights on Level 2+)
+  let timedHazards = []; // { x, y, cycle, onDuration, warnDuration, phaseOffset, state, progress }
   let player = { x: 0, y: 0, vx: 0, vy: 0, angle: 0, hasKey: false };
   const PLAYER_RADIUS = 0.25; // in grid units
   const PLAYER_SPEED = 4.2; // tiles per second
@@ -567,6 +569,7 @@
     player = { x: 0.5, y: 3.5, vx: 0.5, vy: 3.5, angle: 0, hasKey: false };
     keyPos = { x: 5, y: 3 };
     exitPos = { x: 9, y: 3 };
+    timedHazards = [];
 
     // Clean, predictable patrol route on the right half so players can watch & time it
     const tutorialRoute = [
@@ -619,6 +622,13 @@
     keyPos = { x: 6, y: 1 };
     exitPos = { x: 9, y: 5 };
 
+    // Repeating staggered security-light hazard pattern across key lanes
+    timedHazards = [
+      { x: 5, y: 2, cycle: 4.0, onDuration: 1.35, warnDuration: 0.85, phaseOffset: 0.0, state: "safe", progress: 0 },
+      { x: 7, y: 3, cycle: 4.0, onDuration: 1.35, warnDuration: 0.85, phaseOffset: 1.33, state: "safe", progress: 0 },
+      { x: 8, y: 5, cycle: 4.0, onDuration: 1.35, warnDuration: 0.85, phaseOffset: 2.66, state: "safe", progress: 0 },
+    ];
+
     // Faster patrolling guard weaving around the central obstacles
     const level2Route = [
       { x: 3, y: 2 },
@@ -650,8 +660,43 @@
     };
   }
 
+  function updateTimedHazards() {
+    for (const h of timedHazards) {
+      const t = (time + h.phaseOffset) % h.cycle;
+      const safeDuration = h.cycle - h.warnDuration - h.onDuration;
+      if (t < safeDuration) {
+        h.state = "safe";
+        h.progress = t / Math.max(0.01, safeDuration);
+      } else if (t < safeDuration + h.warnDuration) {
+        h.state = "warn";
+        h.progress = (t - safeDuration) / Math.max(0.01, h.warnDuration);
+      } else {
+        h.state = "active";
+        h.progress = (t - safeDuration - h.warnDuration) / Math.max(0.01, h.onDuration);
+      }
+
+      // Check player collision with active timed hazard during stealth
+      if (mode === "stealth" && h.state === "active") {
+        const hit = Collision.circleVsAABB(
+          player.x,
+          player.y,
+          PLAYER_RADIUS,
+          h.x + 0.08,
+          h.y + 0.08,
+          0.84,
+          0.84
+        );
+        if (hit.hit) {
+          triggerSpotted(h.x + 0.5, h.y + 0.5, "ZAPPED!");
+          return;
+        }
+      }
+    }
+  }
+
   function startLevel(lvl) {
     level = lvl;
+    timedHazards = [];
     if (lvl === 1) {
       setupTutorialLevel();
     } else if (lvl === 2) {
@@ -1158,6 +1203,63 @@
       }
     }
 
+    // Draw repeating timed security-light hazards with clear timing rings
+    for (const h of timedHazards) {
+      const hx = OFFSET_X + h.x * TILE;
+      const hy = OFFSET_Y + h.y * TILE;
+      const cx = hx + TILE / 2;
+      const cy = hy + TILE / 2;
+
+      ctx.save();
+      if (h.state === "active") {
+        const pulse = 0.5 + 0.5 * Math.sin(time * 18);
+        ctx.fillStyle = `rgba(244, 63, 94, ${0.42 + pulse * 0.2})`;
+        roundRect(hx + 5, hy + 5, TILE - 10, TILE - 10, 8);
+        ctx.fill();
+        ctx.strokeStyle = "#fb7185";
+        ctx.lineWidth = 2.5;
+        roundRect(hx + 5, hy + 5, TILE - 10, TILE - 10, 8);
+        ctx.stroke();
+      } else if (h.state === "warn") {
+        const blink = 0.5 + 0.5 * Math.sin(time * 22);
+        ctx.fillStyle = `rgba(251, 191, 36, ${0.18 + blink * 0.16})`;
+        roundRect(hx + 5, hy + 5, TILE - 10, TILE - 10, 8);
+        ctx.fill();
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 2;
+        roundRect(hx + 5, hy + 5, TILE - 10, TILE - 10, 8);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        roundRect(hx + 7, hy + 7, TILE - 14, TILE - 14, 7);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Radial timing ring showing exact cycle progress
+      const r = 13;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * h.progress);
+      ctx.strokeStyle = h.state === "active" ? "#f43f5e" : h.state === "warn" ? "#fbbf24" : "#38bdf8";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = h.state === "active" ? "#ffe4e6" : h.state === "warn" ? "#fef08a" : "#94a3b8";
+      ctx.font = "800 10px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(h.state === "active" ? "ON" : h.state === "warn" ? "!" : "SAFE", cx, cy);
+      ctx.restore();
+    }
+
     // Draw interior walls & sight-blocking obstacles with cast shadows and bevels
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
@@ -1590,6 +1692,8 @@
 
     // Continuous smooth player movement & wall/bounds collision
     updatePlayerMovement(dt);
+    // Repeating timed security-light hazards
+    updateTimedHazards();
     // Moving patrol guard along its route
     updatePatrolGuard(dt);
 
