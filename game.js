@@ -359,30 +359,58 @@
       y: baseRoute[0].y + 0.5,
       speed: 1.45 + Math.min(lvl - 1, 6) * 0.18,
       angle: 0,
+      baseAngle: 0,
+      pauseTimer: 0,
+      pauseDuration: 0.95,
+      scanning: false,
       route: baseRoute,
       routeIndex: 1,
     };
   }
 
+  // Shortest-arc angle lerp so turning looks smooth and natural
+  function lerpAngle(a, b, t) {
+    let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    return a + diff * Math.min(1, t);
+  }
+
   function updatePatrolGuard(dt) {
     if (mode !== "study" && mode !== "stealth") return;
     if (!patrolGuard.route.length) return;
-    const target = patrolGuard.route[patrolGuard.routeIndex];
-    const tx = target.x + 0.5;
-    const ty = target.y + 0.5;
-    const dx = tx - patrolGuard.x;
-    const dy = ty - patrolGuard.y;
-    const dist = Math.hypot(dx, dy);
 
-    if (dist < 0.04) {
-      patrolGuard.x = tx;
-      patrolGuard.y = ty;
-      patrolGuard.routeIndex = (patrolGuard.routeIndex + 1) % patrolGuard.route.length;
+    // Pause & scan surroundings at each waypoint
+    if (patrolGuard.pauseTimer > 0) {
+      patrolGuard.scanning = true;
+      patrolGuard.pauseTimer -= dt;
+      const progress = 1 - Math.max(0, patrolGuard.pauseTimer / patrolGuard.pauseDuration);
+      // Smooth left-right-center head sweep while paused
+      patrolGuard.angle = patrolGuard.baseAngle + Math.sin(progress * Math.PI * 2) * 0.85;
+      if (patrolGuard.pauseTimer <= 0) {
+        patrolGuard.pauseTimer = 0;
+        patrolGuard.scanning = false;
+        patrolGuard.routeIndex = (patrolGuard.routeIndex + 1) % patrolGuard.route.length;
+      }
     } else {
-      const step = Math.min(dist, patrolGuard.speed * dt);
-      patrolGuard.x += (dx / dist) * step;
-      patrolGuard.y += (dy / dist) * step;
-      patrolGuard.angle = Math.atan2(dy, dx);
+      const target = patrolGuard.route[patrolGuard.routeIndex];
+      const tx = target.x + 0.5;
+      const ty = target.y + 0.5;
+      const dx = tx - patrolGuard.x;
+      const dy = ty - patrolGuard.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 0.04) {
+        patrolGuard.x = tx;
+        patrolGuard.y = ty;
+        patrolGuard.baseAngle = patrolGuard.angle;
+        patrolGuard.pauseTimer = patrolGuard.pauseDuration;
+        patrolGuard.scanning = true;
+      } else {
+        const targetAngle = Math.atan2(dy, dx);
+        patrolGuard.angle = lerpAngle(patrolGuard.angle, targetAngle, dt * 8);
+        const step = Math.min(dist, patrolGuard.speed * dt);
+        patrolGuard.x += (dx / dist) * step;
+        patrolGuard.y += (dy / dist) * step;
+      }
     }
 
     // Check direct collision between moving patrol guard and player during stealth
@@ -1115,10 +1143,26 @@
       ctx.translate(gx, gy);
 
       // Soft alert halo around patrolling guard
-      ctx.fillStyle = "rgba(249, 115, 22, 0.16)";
+      ctx.fillStyle = patrolGuard.scanning ? "rgba(251, 191, 36, 0.24)" : "rgba(249, 115, 22, 0.16)";
       ctx.beginPath();
-      ctx.arc(0, 0, GUARD_RADIUS * TILE + 8, 0, Math.PI * 2);
+      ctx.arc(0, 0, GUARD_RADIUS * TILE + (patrolGuard.scanning ? 11 : 8), 0, Math.PI * 2);
       ctx.fill();
+
+      // Scanning vision cone sweeping with the guard's facing angle
+      ctx.save();
+      ctx.rotate(patrolGuard.angle);
+      const coneLen = TILE * (patrolGuard.scanning ? 1.85 : 1.5);
+      const coneHalfAngle = patrolGuard.scanning ? 0.42 : 0.34;
+      const coneGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, coneLen);
+      coneGrad.addColorStop(0, patrolGuard.scanning ? "rgba(251, 191, 36, 0.42)" : "rgba(249, 115, 22, 0.34)");
+      coneGrad.addColorStop(1, "rgba(249, 115, 22, 0.02)");
+      ctx.fillStyle = coneGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, coneLen, -coneHalfAngle, coneHalfAngle);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
 
       // Guard body
       ctx.fillStyle = "#f97316";
