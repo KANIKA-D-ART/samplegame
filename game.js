@@ -812,8 +812,24 @@
     mode = "gameover";
     saveBest();
     endTitle.textContent = "CAUGHT!";
-    endSubtitle.textContent = "You ran out of cover. Sharpen your memory and try again.";
+    endTitle.style.color = "#f43f5e";
+    endSubtitle.textContent = "A guard caught you before you could escape.";
     endLevel.textContent = String(level);
+    endScore.textContent = String(score);
+    endBest.textContent = String(best);
+    endOverlay.classList.remove("hidden");
+    updateHUD();
+  }
+
+  function showVictory() {
+    mode = "gameover";
+    saveBest();
+    endTitle.textContent = "YOU WIN!";
+    endTitle.style.color = "#34d399";
+    endSubtitle.textContent = spottedThisLevel
+      ? "Both levels completed! You escaped the guards."
+      : "Both levels completed with a clean Ghost escape!";
+    endLevel.textContent = "2 / 2";
     endScore.textContent = String(score);
     endBest.textContent = String(best);
     endOverlay.classList.remove("hidden");
@@ -1766,7 +1782,11 @@
     } else if (mode === "cleared") {
       phaseTransitionTimer -= dt;
       if (phaseTransitionTimer <= 0) {
-        startLevel(level + 1);
+        if (level >= 2) {
+          showVictory();
+        } else {
+          startLevel(level + 1);
+        }
       }
     }
 
