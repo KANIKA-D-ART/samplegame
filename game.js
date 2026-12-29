@@ -4,6 +4,7 @@
 
   // UI elements
   const levelDisplay = document.getElementById("levelDisplay");
+  const timerDisplay = document.getElementById("timerDisplay");
   const scoreDisplay = document.getElementById("scoreDisplay");
   const bestDisplay = document.getElementById("bestDisplay");
   const phaseDisplay = document.getElementById("phaseDisplay");
@@ -101,6 +102,8 @@
   let pulseTimer = 0;
   let studyDuration = 3.2;
   let studyTimer = 0;
+  let levelElapsed = 0;
+  let spottedThisLevel = false;
   let phaseTransitionTimer = 0;
   let shakeTimer = 0;
   let time = 0;
@@ -430,6 +433,7 @@
   function triggerSpotted(gx, gy, label = "SPOTTED!") {
     // Record player's current position as the guard's last known location
     lastKnownPos = { x: player.x, y: player.y, timestamp: time };
+    spottedThisLevel = true;
     mode = "caught";
     phaseTransitionTimer = 1.15;
     shakeTimer = 0.35;
@@ -696,6 +700,8 @@
 
   function startLevel(lvl) {
     level = lvl;
+    levelElapsed = 0;
+    spottedThisLevel = false;
     lastKnownPos = null;
     timedHazards = [];
     particles = [];
@@ -816,6 +822,7 @@
 
   function updateHUD() {
     levelDisplay.textContent = `LVL ${level}`;
+    if (timerDisplay) timerDisplay.textContent = `TIME ${levelElapsed.toFixed(1)}s`;
     scoreDisplay.textContent = `SCORE ${score}`;
     bestDisplay.textContent = `BEST ${best}`;
     livesDisplay.textContent = "♥".repeat(Math.max(0, lives)) + "♡".repeat(Math.max(0, 3 - lives));
@@ -1025,12 +1032,18 @@
     if (exitUnlocked && Math.hypot(player.x - (exitPos.x + 0.5), player.y - (exitPos.y + 0.5)) < 0.52) {
       mode = "cleared";
       phaseTransitionTimer = 1.15;
-      const bonus = 150 + level * 50 + pulsesLeft * 40;
+      const stealthBonus = spottedThisLevel ? 0 : 100;
+      const bonus = 150 + level * 50 + pulsesLeft * 40 + stealthBonus;
       score += bonus;
       saveBest();
       sfx.win();
       spawnParticles(exitPos.x, exitPos.y, "#34d399", 26);
-      spawnFloat(exitPos.x, exitPos.y, `+${bonus} CLEAR!`, "#34d399");
+      spawnFloat(
+        exitPos.x,
+        exitPos.y,
+        stealthBonus ? `+${bonus} GHOST!` : `+${bonus} CLEAR!`,
+        "#34d399"
+      );
       updateHUD();
     }
   }
@@ -1737,6 +1750,9 @@
         mode = "stealth";
       }
       updateHUD();
+    } else if (mode === "stealth") {
+      levelElapsed += dt;
+      if (timerDisplay) timerDisplay.textContent = `TIME ${levelElapsed.toFixed(1)}s`;
     } else if (mode === "caught") {
       phaseTransitionTimer -= dt;
       if (phaseTransitionTimer <= 0) {
