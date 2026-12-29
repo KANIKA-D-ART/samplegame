@@ -554,10 +554,55 @@
     }
   }
 
+  function setupTutorialLevel() {
+    // Structured Level 1 Tutorial: teaches movement, hiding behind cover, and guard memory
+    walls = new Set([
+      "3,1", "3,2", "3,4", "3,5", // Cover walls teaching hiding behind obstacles
+      "6,2", "6,3", "6,4",        // Central pillar breaking the guard's line of sight
+    ]);
+    guards = [];
+    dangerTiles = new Set();
+    revealedDanger = new Set();
+
+    player = { x: 0.5, y: 3.5, vx: 0.5, vy: 3.5, angle: 0, hasKey: false };
+    keyPos = { x: 5, y: 3 };
+    exitPos = { x: 9, y: 3 };
+
+    // Clean, predictable patrol route on the right half so players can watch & time it
+    const tutorialRoute = [
+      { x: 4, y: 1 },
+      { x: 8, y: 1 },
+      { x: 8, y: 5 },
+      { x: 4, y: 5 },
+    ];
+    patrolGuard = {
+      startX: tutorialRoute[0].x,
+      startY: tutorialRoute[0].y,
+      x: tutorialRoute[0].x + 0.5,
+      y: tutorialRoute[0].y + 0.5,
+      speed: 1.25,
+      investigateSpeed: 1.8,
+      angle: 0,
+      baseAngle: 0,
+      pauseTimer: 0,
+      pauseDuration: 1.1,
+      searchTimer: 0,
+      searchDuration: 2.0,
+      scanning: false,
+      state: "patrol",
+      route: tutorialRoute,
+      routeIndex: 1,
+    };
+  }
+
   function startLevel(lvl) {
     level = lvl;
-    generateLevel(lvl);
-    buildPatrolRoute(lvl);
+    if (lvl === 1) {
+      setupTutorialLevel();
+    } else {
+      generateLevel(lvl);
+      buildPatrolRoute(lvl);
+    }
     startStudyPhase();
   }
 
@@ -1411,6 +1456,50 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("? LKL", lx, ly - 24.5);
+      ctx.restore();
+    }
+
+    // Draw subtle on-screen tutorial labels & objective on Level 1
+    if (level === 1 && mode !== "menu") {
+      ctx.save();
+      ctx.font = "800 10px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      const drawCallout = (gx, gy, text, color) => {
+        const cx = OFFSET_X + (gx + 0.5) * TILE;
+        const cy = OFFSET_Y + (gy + 0.5) * TILE;
+        ctx.fillStyle = "rgba(11, 18, 30, 0.82)";
+        const w = Math.max(46, text.length * 7.2);
+        roundRect(cx - w / 2, cy - 10, w, 20, 6);
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        roundRect(cx - w / 2, cy - 10, w, 20, 6);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(text, cx, cy);
+      };
+
+      // Contextual teaching cues on the arena floor
+      drawCallout(1, 3, "MOVE", "#38bdf8");
+      drawCallout(2, 2, "HIDE", "#34d399");
+      if (!player.hasKey) {
+        drawCallout(5, 2, "KEY", "#fbbf24");
+      } else {
+        drawCallout(8, 3, "EXIT →", "#34d399");
+      }
+
+      // Clear objective banner along the bottom of the board frame
+      const objText = !player.hasKey
+        ? "OBJECTIVE: Move with WASD/Arrows • Hide behind walls • Grab the KEY"
+        : "OBJECTIVE: Key acquired! Slip past the guard to the EXIT";
+      ctx.fillStyle = "rgba(11, 18, 30, 0.9)";
+      roundRect(OFFSET_X + 90, OFFSET_Y + BOARD_H + 18, BOARD_W - 180, 22, 6);
+      ctx.fill();
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "700 11px Segoe UI, sans-serif";
+      ctx.fillText(objText, OFFSET_X + BOARD_W / 2, OFFSET_Y + BOARD_H + 29);
       ctx.restore();
     }
 
