@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guard Memory</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-shell">
+    <header class="hud">
+      <div class="hud-left">
+        <span class="brand">GUARD MEMORY</span>
+        <span class="pill" id="levelDisplay">LVL 1</span>
+        <span class="pill" id="scoreDisplay">SCORE 0</span>
+        <span class="pill best" id="bestDisplay">BEST 0</span>
+      </div>
+      <div class="hud-right">
+        <span class="pill phase-pill" id="phaseDisplay">READY</span>
+        <span class="pill lives-pill" id="livesDisplay" aria-label="Lives">♥♥♥</span>
+        <button class="btn-icon" id="soundToggle" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <canvas id="gameCanvas" width="800" height="560"></canvas>
+
+      <!-- Start Overlay -->
+      <div class="overlay" id="startOverlay">
+        <div class="card">
+          <h1>GUARD MEMORY</h1>
+          <p class="subtitle">Memorize the guards' watch zones before the lights drop. Grab the key and reach the exit.</p>
+          <div class="controls-grid">
+            <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> Move</div>
+            <div><kbd>Space</kbd> Memory Pulse</div>
+            <div><kbd>R</kbd> Restart Level</div>
+            <div><kbd>Click</kbd> Adjacent Tile</div>
+          </div>
+          <button class="btn-primary" id="startBtn">PLAY</button>
+        </div>
+      </div>
+
+      <!-- Game Over / Victory Overlay -->
+      <div class="overlay hidden" id="endOverlay">
+        <div class="card">
+          <h2 id="endTitle">CAUGHT!</h2>
+          <p class="subtitle" id="endSubtitle">The guards spotted you.</p>
+          <div class="stats-row">
+            <div class="stat">
+              <span class="stat-label">LEVEL</span>
+              <span class="stat-value" id="endLevel">1</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">SCORE</span>
+              <span class="stat-value" id="endScore">0</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">BEST</span>
+              <span class="stat-value" id="endBest">0</span>
+            </div>
+          </div>
+          <button class="btn-primary" id="retryBtn">PLAY AGAIN</button>
+        </div>
+      </div>
+    </main>
+
+    <footer class="footer-bar">
+      <span id="hintText">Memorize the red watch zones during the study phase.</span>
+      <span class="pulse-badge" id="pulseBadge">PULSE [SPACE]: 1</span>
+    </footer>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

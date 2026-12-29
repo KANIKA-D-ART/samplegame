@@ -1,0 +1,788 @@
+(() => {
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  // UI elements
+  const levelDisplay = document.getElementById("levelDisplay");
+  const scoreDisplay = document.getElementById("scoreDisplay");
+  const bestDisplay = document.getElementById("bestDisplay");
+  const phaseDisplay = document.getElementById("phaseDisplay");
+  const livesDisplay = document.getElementById("livesDisplay");
+  const hintText = document.getElementById("hintText");
+  const pulseBadge = document.getElementById("pulseBadge");
+  const soundToggle = document.getElementById("soundToggle");
+
+  const startOverlay = document.getElementById("startOverlay");
+  const endOverlay = document.getElementById("endOverlay");
+  const endTitle = document.getElementById("endTitle");
+  const endSubtitle = document.getElementById("endSubtitle");
+  const endLevel = document.getElementById("endLevel");
+  const endScore = document.getElementById("endScore");
+  const endBest = document.getElementById("endBest");
+  const startBtn = document.getElementById("startBtn");
+  const retryBtn = document.getElementById("retryBtn");
+
+  // Board dimensions (single screen 10 x 7 grid)
+  const COLS = 10;
+  const ROWS = 7;
+  const TILE = 68;
+  const BOARD_W = COLS * TILE;
+  const BOARD_H = ROWS * TILE;
+  const OFFSET_X = (canvas.width - BOARD_W) / 2;
+  const OFFSET_Y = (canvas.height - BOARD_H) / 2 + 12;
+
+  const STORAGE_KEY = "guard_memory_best_v1";
+
+  // Audio synthesizer (Web Audio API, no external files)
+  let audioCtx = null;
+  let soundEnabled = true;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (AudioContext) audioCtx = new AudioContext();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+  }
+
+  function playTone(freq, duration, type = "sine", volume = 0.08, endFreq = null) {
+    if (!soundEnabled) return;
+    ensureAudio();
+    if (!audioCtx) return;
+
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+    }
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  const sfx = {
+    step: () => playTone(320, 0.06, "triangle", 0.05, 420),
+    blocked: () => playTone(150, 0.08, "square", 0.04, 110),
+    key: () => {
+      playTone(587.33, 0.12, "sine", 0.09);
+      setTimeout(() => playTone(880, 0.18, "sine", 0.09), 70);
+    },
+    win: () => {
+      [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+        setTimeout(() => playTone(n, 0.18, "triangle", 0.08), i * 85);
+      });
+    },
+    pulse: () => playTone(440, 0.32, "sine", 0.08, 880),
+    caught: () => {
+      playTone(220, 0.18, "sawtooth", 0.09, 130);
+      setTimeout(() => playTone(155, 0.28, "sawtooth", 0.09, 95), 110);
+    },
+    ready: () => playTone(520, 0.1, "sine", 0.05, 660),
+  };
+
+  // Game state
+  let mode = "menu"; // menu | study | stealth | caught | cleared | gameover
+  let level = 1;
+  let score = 0;
+  let best = Number(localStorage.getItem(STORAGE_KEY) || 0);
+  let lives = 3;
+  let pulsesLeft = 1;
+  let pulseTimer = 0;
+  let studyDuration = 3.2;
+  let studyTimer = 0;
+  let phaseTransitionTimer = 0;
+  let shakeTimer = 0;
+  let time = 0;
+
+  let walls = new Set();
+  let guards = []; // { x, y, dx, dy, range, vision: [{x,y}] }
+  let dangerTiles = new Set();
+  let revealedDanger = new Set();
+  let player = { x: 0, y: 0, vx: 0, vy: 0, hasKey: false };
+  let keyPos = { x: 0, y: 0 };
+  let exitPos = { x: 0, y: 0 };
+  let particles = [];
+  let floats = [];
+
+  const DIRS = [
+    { x: 1, y: 0 },
+    { x: -1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 0, y: -1 },
+  ];
+
+  const keyOf = (x, y) => `${x},${y}`;
+  const inBounds = (x, y) => x >= 0 && x < COLS && y >= 0 && y < ROWS;
+
+  function spawnParticles(gridX, gridY, color, count = 14) {
+    const cx = OFFSET_X + gridX * TILE + TILE / 2;
+    const cy = OFFSET_Y + gridY * TILE + TILE / 2;
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 40 + Math.random() * 140;
+      particles.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: 0.4 + Math.random() * 0.35,
+        maxLife: 0.75,
+        r: 2.5 + Math.random() * 3.5,
+        color,
+      });
+    }
+  }
+
+  function spawnFloat(gridX, gridY, text, color = "#fbbf24") {
+    floats.push({
+      x: OFFSET_X + gridX * TILE + TILE / 2,
+      y: OFFSET_Y + gridY * TILE + 12,
+      text,
+      color,
+      life: 1.0,
+    });
+  }
+
+  // BFS reachability check so every generated level is guaranteed solvable
+  function hasPath(start, goal, blockedSet) {
+    const q = [start];
+    const seen = new Set([keyOf(start.x, start.y)]);
+    while (q.length) {
+      const cur = q.shift();
+      if (cur.x === goal.x && cur.y === goal.y) return true;
+      for (const d of DIRS) {
+        const nx = cur.x + d.x;
+        const ny = cur.y + d.y;
+        const k = keyOf(nx, ny);
+        if (!inBounds(nx, ny) || seen.has(k) || blockedSet.has(k)) continue;
+        seen.add(k);
+        q.push({ x: nx, y: ny });
+      }
+    }
+    return false;
+  }
+
+  function buildGuardVision(guard) {
+    const vision = [];
+    // Guard's own tile is also dangerous
+    vision.push({ x: guard.x, y: guard.y });
+    for (let step = 1; step <= guard.range; step++) {
+      const nx = guard.x + guard.dx * step;
+      const ny = guard.y + guard.dy * step;
+      if (!inBounds(nx, ny) || walls.has(keyOf(nx, ny))) break;
+      vision.push({ x: nx, y: ny });
+    }
+    return vision;
+  }
+
+  function generateLevel(lvl) {
+    const maxAttempts = 80;
+    const guardCount = Math.min(2 + Math.floor(lvl * 0.8), 7);
+    const wallCount = Math.min(6 + lvl * 2, 18);
+
+    const start = { x: 0, y: Math.floor(ROWS / 2) };
+    const exit = { x: COLS - 1, y: Math.floor(Math.random() * ROWS) };
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      walls = new Set();
+      guards = [];
+      dangerTiles = new Set();
+      revealedDanger = new Set();
+
+      // Place walls away from start & exit
+      let placedWalls = 0;
+      let tries = 0;
+      while (placedWalls < wallCount && tries < 200) {
+        tries++;
+        const wx = 1 + Math.floor(Math.random() * (COLS - 2));
+        const wy = Math.floor(Math.random() * ROWS);
+        const k = keyOf(wx, wy);
+        if (walls.has(k)) continue;
+        if (wx === start.x && wy === start.y) continue;
+        if (wx === exit.x && wy === exit.y) continue;
+        walls.add(k);
+        placedWalls++;
+      }
+
+      // Place key in the middle-right area
+      let kPos = null;
+      for (let i = 0; i < 60; i++) {
+        const kx = 2 + Math.floor(Math.random() * (COLS - 3));
+        const ky = Math.floor(Math.random() * ROWS);
+        if (!walls.has(keyOf(kx, ky)) && !(kx === exit.x && ky === exit.y)) {
+          kPos = { x: kx, y: ky };
+          break;
+        }
+      }
+      if (!kPos) continue;
+
+      // Place guards
+      const guardOccupied = new Set();
+      for (let g = 0; g < guardCount; g++) {
+        let placed = false;
+        for (let t = 0; t < 80; t++) {
+          const gx = 1 + Math.floor(Math.random() * (COLS - 2));
+          const gy = Math.floor(Math.random() * ROWS);
+          const gk = keyOf(gx, gy);
+          if (walls.has(gk) || guardOccupied.has(gk)) continue;
+          if ((gx === start.x && gy === start.y) || (gx === kPos.x && gy === kPos.y) || (gx === exit.x && gy === exit.y)) continue;
+
+          // Choose a direction that actually sees at least 1 open tile
+          const shuffled = [...DIRS].sort(() => Math.random() - 0.5);
+          const range = 2 + (Math.random() < Math.min(0.35 + lvl * 0.08, 0.85) ? 1 : 0);
+          let chosenDir = shuffled[0];
+          for (const d of shuffled) {
+            const nx = gx + d.x;
+            const ny = gy + d.y;
+            if (inBounds(nx, ny) && !walls.has(keyOf(nx, ny))) {
+              chosenDir = d;
+              break;
+            }
+          }
+
+          const candidate = { x: gx, y: gy, dx: chosenDir.x, dy: chosenDir.y, range, vision: [] };
+          candidate.vision = buildGuardVision(candidate);
+
+          // Avoid guarding start, key, or exit directly
+          const hitsCritical = candidate.vision.some(
+            (v) =>
+              (v.x === start.x && v.y === start.y) ||
+              (v.x === kPos.x && v.y === kPos.y) ||
+              (v.x === exit.x && v.y === exit.y)
+          );
+          if (hitsCritical) continue;
+
+          guardOccupied.add(gk);
+          guards.push(candidate);
+          for (const v of candidate.vision) dangerTiles.add(keyOf(v.x, v.y));
+          placed = true;
+          break;
+        }
+        if (!placed) break;
+      }
+
+      // Verify full safe path: start -> key -> exit
+      const blocked = new Set([...walls, ...dangerTiles]);
+      if (guards.length >= Math.min(2, guardCount) && hasPath(start, kPos, blocked) && hasPath(kPos, exit, blocked)) {
+        player = { x: start.x, y: start.y, vx: start.x, vy: start.y, hasKey: false };
+        keyPos = kPos;
+        exitPos = exit;
+        return;
+      }
+    }
+
+    // Fallback safe layout if random generation ever misses
+    walls = new Set(["3,2", "3,3", "3,4", "6,1", "6,2"]);
+    guards = [
+      { x: 4, y: 1, dx: 0, dy: 1, range: 2, vision: [] },
+      { x: 7, y: 5, dx: -1, dy: 0, range: 2, vision: [] },
+    ];
+    dangerTiles = new Set();
+    guards.forEach((g) => {
+      g.vision = buildGuardVision(g);
+      g.vision.forEach((v) => dangerTiles.add(keyOf(v.x, v.y)));
+    });
+    player = { x: 0, y: 3, vx: 0, vy: 3, hasKey: false };
+    keyPos = { x: 5, y: 4 };
+    exitPos = { x: 9, y: 3 };
+  }
+
+  function startStudyPhase() {
+    mode = "study";
+    studyDuration = Math.max(1.8, 3.4 - (level - 1) * 0.16);
+    studyTimer = studyDuration;
+    pulsesLeft = level >= 4 ? 2 : 1;
+    pulseTimer = 0;
+    revealedDanger.clear();
+    updateHUD();
+    sfx.ready();
+  }
+
+  function startLevel(lvl) {
+    level = lvl;
+    generateLevel(lvl);
+    startStudyPhase();
+  }
+
+  function startNewGame() {
+    startOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    score = 0;
+    lives = 3;
+    startLevel(1);
+  }
+
+  function restartCurrentLevel() {
+    if (mode === "menu" || mode === "gameover") return;
+    player.x = 0;
+    player.y = Math.floor(ROWS / 2);
+    player.vx = player.x;
+    player.vy = player.y;
+    player.hasKey = false;
+    // Restore original spawn tile if needed
+    startLevel(level);
+  }
+
+  function triggerPulse() {
+    if (mode !== "stealth" || pulsesLeft <= 0 || pulseTimer > 0) return;
+    pulsesLeft--;
+    pulseTimer = 1.05;
+    sfx.pulse();
+    spawnFloat(player.x, player.y, "PULSE!", "#38bdf8");
+    updateHUD();
+  }
+
+  function movePlayer(dx, dy) {
+    if (mode !== "stealth") return;
+    const nx = player.x + dx;
+    const ny = player.y + dy;
+    const k = keyOf(nx, ny);
+    if (!inBounds(nx, ny) || walls.has(k)) {
+      sfx.blocked();
+      shakeTimer = 0.08;
+      return;
+    }
+
+    player.x = nx;
+    player.y = ny;
+
+    // Check danger zone
+    if (dangerTiles.has(k)) {
+      mode = "caught";
+      revealedDanger.add(k);
+      phaseTransitionTimer = 1.15;
+      shakeTimer = 0.35;
+      lives--;
+      sfx.caught();
+      spawnParticles(nx, ny, "#f43f5e", 22);
+      spawnFloat(nx, ny, "SPOTTED!", "#f43f5e");
+      updateHUD();
+      return;
+    }
+
+    sfx.step();
+
+    // Key pickup
+    if (!player.hasKey && nx === keyPos.x && ny === keyPos.y) {
+      player.hasKey = true;
+      score += 100;
+      sfx.key();
+      spawnParticles(nx, ny, "#fbbf24", 18);
+      spawnFloat(nx, ny, "+100 KEY", "#fbbf24");
+      saveBest();
+      updateHUD();
+    }
+
+    // Exit reached with key
+    if (player.hasKey && nx === exitPos.x && ny === exitPos.y) {
+      mode = "cleared";
+      phaseTransitionTimer = 1.15;
+      const bonus = 150 + level * 50 + pulsesLeft * 40;
+      score += bonus;
+      saveBest();
+      sfx.win();
+      spawnParticles(nx, ny, "#34d399", 26);
+      spawnFloat(nx, ny, `+${bonus} CLEAR!`, "#34d399");
+      updateHUD();
+    }
+  }
+
+  function saveBest() {
+    if (score > best) {
+      best = score;
+      localStorage.setItem(STORAGE_KEY, String(best));
+    }
+  }
+
+  function showGameOver() {
+    mode = "gameover";
+    saveBest();
+    endTitle.textContent = "CAUGHT!";
+    endSubtitle.textContent = "You ran out of cover. Sharpen your memory and try again.";
+    endLevel.textContent = String(level);
+    endScore.textContent = String(score);
+    endBest.textContent = String(best);
+    endOverlay.classList.remove("hidden");
+    updateHUD();
+  }
+
+  function updateHUD() {
+    levelDisplay.textContent = `LVL ${level}`;
+    scoreDisplay.textContent = `SCORE ${score}`;
+    bestDisplay.textContent = `BEST ${best}`;
+    livesDisplay.textContent = "♥".repeat(Math.max(0, lives)) + "♡".repeat(Math.max(0, 3 - lives));
+    pulseBadge.textContent = `PULSE [SPACE]: ${pulsesLeft}`;
+
+    phaseDisplay.className = "pill phase-pill";
+    if (mode === "study") {
+      phaseDisplay.textContent = `STUDY ${studyTimer.toFixed(1)}s`;
+      phaseDisplay.classList.add("study");
+      hintText.textContent = "Memorize every red watch zone before the lights dim!";
+    } else if (mode === "stealth") {
+      phaseDisplay.textContent = player.hasKey ? "ESCAPE!" : "SNEAK";
+      phaseDisplay.classList.add("stealth");
+      hintText.textContent = player.hasKey
+        ? "Key acquired! Reach the glowing green exit."
+        : "Grab the golden key while avoiding the remembered watch zones.";
+    } else if (mode === "caught") {
+      phaseDisplay.textContent = "ALERT!";
+      hintText.textContent = "Guard spotlight triggered!";
+    } else if (mode === "cleared") {
+      phaseDisplay.textContent = "CLEARED";
+      hintText.textContent = "Smooth infiltration. Next floor incoming...";
+    } else {
+      phaseDisplay.textContent = "READY";
+    }
+  }
+
+  // Input handling
+  window.addEventListener("keydown", (e) => {
+    const key = e.key.toLowerCase();
+    if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
+      e.preventDefault();
+    }
+    if (mode === "menu" && (key === "enter" || key === " ")) {
+      startNewGame();
+      return;
+    }
+    if (mode === "gameover" && (key === "enter" || key === " ")) {
+      startNewGame();
+      return;
+    }
+    if (key === "w" || key === "arrowup") movePlayer(0, -1);
+    else if (key === "s" || key === "arrowdown") movePlayer(0, 1);
+    else if (key === "a" || key === "arrowleft") movePlayer(-1, 0);
+    else if (key === "d" || key === "arrowright") movePlayer(1, 0);
+    else if (key === " ") triggerPulse();
+    else if (key === "r") restartCurrentLevel();
+  });
+
+  canvas.addEventListener("click", (e) => {
+    if (mode !== "stealth") return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+    const gx = Math.floor((mx - OFFSET_X) / TILE);
+    const gy = Math.floor((my - OFFSET_Y) / TILE);
+    if (!inBounds(gx, gy)) return;
+
+    const dx = gx - player.x;
+    const dy = gy - player.y;
+    if (Math.abs(dx) + Math.abs(dy) === 1) {
+      movePlayer(dx, dy);
+    } else if (Math.abs(dx) > Math.abs(dy)) {
+      movePlayer(Math.sign(dx), 0);
+    } else if (Math.abs(dy) > 0) {
+      movePlayer(0, Math.sign(dy));
+    }
+  });
+
+  startBtn.addEventListener("click", startNewGame);
+  retryBtn.addEventListener("click", startNewGame);
+  soundToggle.addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    soundToggle.textContent = soundEnabled ? "🔊" : "🔇";
+  });
+
+  // Render helpers
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  function draw() {
+    ctx.save();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle screen shake
+    if (shakeTimer > 0) {
+      const s = 6 * (shakeTimer / 0.35);
+      ctx.translate((Math.random() - 0.5) * s, (Math.random() - 0.5) * s);
+    }
+
+    // Background vignette
+    const bgGrad = ctx.createRadialGradient(
+      canvas.width / 2,
+      canvas.height / 2,
+      120,
+      canvas.width / 2,
+      canvas.height / 2,
+      540
+    );
+    bgGrad.addColorStop(0, "#121d2f");
+    bgGrad.addColorStop(1, "#090e17");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Study countdown progress bar at top of board
+    if (mode === "study" || pulseTimer > 0) {
+      const barW = BOARD_W;
+      const barY = OFFSET_Y - 18;
+      ctx.fillStyle = "rgba(255,255,255,0.08)";
+      roundRect(OFFSET_X, barY, barW, 6, 3);
+      ctx.fill();
+
+      const ratio = mode === "study" ? Math.max(0, studyTimer / studyDuration) : Math.max(0, pulseTimer / 1.05);
+      ctx.fillStyle = mode === "study" ? "#fbbf24" : "#38bdf8";
+      roundRect(OFFSET_X, barY, barW * ratio, 6, 3);
+      ctx.fill();
+    }
+
+    // Board frame
+    ctx.fillStyle = "#0d1522";
+    ctx.strokeStyle = "#22344f";
+    ctx.lineWidth = 2;
+    roundRect(OFFSET_X - 4, OFFSET_Y - 4, BOARD_W + 8, BOARD_H + 8, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Draw grid tiles
+    const showVision = mode === "study" || mode === "caught" || pulseTimer > 0;
+    const visionAlpha =
+      mode === "study"
+        ? 0.34 + 0.12 * Math.sin(time * 8)
+        : mode === "caught"
+          ? 0.42
+          : Math.min(0.38, pulseTimer * 0.45);
+
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const px = OFFSET_X + x * TILE;
+        const py = OFFSET_Y + y * TILE;
+        const k = keyOf(x, y);
+
+        // Checker floor
+        ctx.fillStyle = (x + y) % 2 === 0 ? "#131e30" : "#101a2a";
+        ctx.fillRect(px + 1, py + 1, TILE - 2, TILE - 2);
+
+        // Walls
+        if (walls.has(k)) {
+          ctx.fillStyle = "#233146";
+          roundRect(px + 4, py + 4, TILE - 8, TILE - 8, 8);
+          ctx.fill();
+          ctx.fillStyle = "#2e405b";
+          roundRect(px + 4, py + 4, TILE - 8, TILE - 18, 8);
+          ctx.fill();
+          continue;
+        }
+
+        // Guard danger zone overlay
+        if (dangerTiles.has(k) && (showVision || revealedDanger.has(k))) {
+          const alpha = revealedDanger.has(k) ? 0.55 : visionAlpha;
+          ctx.fillStyle = `rgba(244, 63, 94, ${alpha})`;
+          roundRect(px + 3, py + 3, TILE - 6, TILE - 6, 6);
+          ctx.fill();
+          ctx.strokeStyle = `rgba(251, 113, 133, ${Math.min(1, alpha + 0.25)})`;
+          ctx.lineWidth = 1.5;
+          roundRect(px + 3, py + 3, TILE - 6, TILE - 6, 6);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Draw exit gate
+    {
+      const ex = OFFSET_X + exitPos.x * TILE + TILE / 2;
+      const ey = OFFSET_Y + exitPos.y * TILE + TILE / 2;
+      const unlocked = player.hasKey;
+      const glow = 0.2 + 0.12 * Math.sin(time * 5);
+
+      ctx.fillStyle = unlocked ? `rgba(52, 211, 153, ${glow + 0.15})` : "rgba(100, 116, 139, 0.16)";
+      roundRect(OFFSET_X + exitPos.x * TILE + 8, OFFSET_Y + exitPos.y * TILE + 8, TILE - 16, TILE - 16, 10);
+      ctx.fill();
+
+      ctx.strokeStyle = unlocked ? "#34d399" : "#475569";
+      ctx.lineWidth = 3;
+      roundRect(OFFSET_X + exitPos.x * TILE + 12, OFFSET_Y + exitPos.y * TILE + 12, TILE - 24, TILE - 24, 8);
+      ctx.stroke();
+
+      ctx.fillStyle = unlocked ? "#34d399" : "#64748b";
+      ctx.font = "bold 11px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(unlocked ? "EXIT" : "LOCK", ex, ey);
+    }
+
+    // Draw golden key
+    if (!player.hasKey) {
+      const kx = OFFSET_X + keyPos.x * TILE + TILE / 2;
+      const ky = OFFSET_Y + keyPos.y * TILE + TILE / 2 + Math.sin(time * 4.5) * 3;
+      ctx.save();
+      ctx.translate(kx, ky);
+      ctx.shadowColor = "rgba(251, 191, 36, 0.7)";
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = "#fbbf24";
+      ctx.fillStyle = "#fde68a";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(-6, 0, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(2, 0);
+      ctx.lineTo(15, 0);
+      ctx.moveTo(10, 0);
+      ctx.lineTo(10, 6);
+      ctx.moveTo(14, 0);
+      ctx.lineTo(14, 5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw guards
+    for (const g of guards) {
+      const gx = OFFSET_X + g.x * TILE + TILE / 2;
+      const gy = OFFSET_Y + g.y * TILE + TILE / 2;
+      const angle = Math.atan2(g.dy, g.dx);
+
+      ctx.save();
+      ctx.translate(gx, gy);
+
+      // Subtle silhouette in stealth mode so players know where guards stand
+      ctx.fillStyle = mode === "stealth" && pulseTimer <= 0 ? "rgba(244, 63, 94, 0.55)" : "#f43f5e";
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#ffe4e6";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Facing direction visor
+      ctx.rotate(angle);
+      ctx.fillStyle = "#fff1f2";
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(5, -7);
+      ctx.lineTo(5, 7);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // Draw player (smoothly interpolated)
+    {
+      const px = OFFSET_X + player.vx * TILE + TILE / 2;
+      const py = OFFSET_Y + player.vy * TILE + TILE / 2;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.shadowColor = "rgba(56, 189, 248, 0.65)";
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Key halo indicator on player
+      if (player.hasKey) {
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 21, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw particles
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Draw floating texts
+    for (const f of floats) {
+      ctx.globalAlpha = Math.max(0, f.life);
+      ctx.fillStyle = f.color;
+      ctx.font = "800 15px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+  }
+
+  let lastTs = performance.now();
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    time += dt;
+
+    // Smooth player visual position
+    player.vx += (player.x - player.vx) * Math.min(1, dt * 18);
+    player.vy += (player.y - player.vy) * Math.min(1, dt * 18);
+
+    if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
+    if (pulseTimer > 0) pulseTimer = Math.max(0, pulseTimer - dt);
+
+    if (mode === "study") {
+      studyTimer -= dt;
+      if (studyTimer <= 0) {
+        studyTimer = 0;
+        mode = "stealth";
+      }
+      updateHUD();
+    } else if (mode === "caught") {
+      phaseTransitionTimer -= dt;
+      if (phaseTransitionTimer <= 0) {
+        if (lives <= 0) {
+          showGameOver();
+        } else {
+          // Reset player & give another study glimpse
+          startLevel(level);
+        }
+      }
+    } else if (mode === "cleared") {
+      phaseTransitionTimer -= dt;
+      if (phaseTransitionTimer <= 0) {
+        startLevel(level + 1);
+      }
+    }
+
+    // Update particles & floating text
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.94;
+      p.vy *= 0.94;
+      p.life -= dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i];
+      f.y -= 28 * dt;
+      f.life -= dt * 1.1;
+      if (f.life <= 0) floats.splice(i, 1);
+    }
+
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // Init preview board behind start overlay
+  generateLevel(1);
+  updateHUD();
+  requestAnimationFrame(loop);
+})();
