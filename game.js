@@ -374,6 +374,62 @@
     return a + diff * Math.min(1, t);
   }
 
+  // Raycast helpers so walls and obstacles accurately block the guard's field of view
+  function castRayToWalls(ox, oy, angle, maxDist) {
+    const step = 0.04;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    for (let d = step; d <= maxDist; d += step) {
+      const rx = ox + dx * d;
+      const ry = oy + dy * d;
+      if (rx <= 0 || rx >= COLS || ry <= 0 || ry >= ROWS) {
+        return { x: rx, y: ry, dist: d, blocked: true };
+      }
+      const tx = Math.floor(rx);
+      const ty = Math.floor(ry);
+      if (walls.has(keyOf(tx, ty))) {
+        return { x: rx, y: ry, dist: d, blocked: true };
+      }
+    }
+    return { x: ox + dx * maxDist, y: oy + dy * maxDist, dist: maxDist, blocked: false };
+  }
+
+  function hasLineOfSight(ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1e-4) return true;
+    const angle = Math.atan2(dy, dx);
+    const hit = castRayToWalls(ax, ay, angle, dist);
+    return !hit.blocked || hit.dist >= dist - 0.06;
+  }
+
+  function isPlayerInGuardFOV(g, px, py) {
+    const maxDist = g.scanning ? 2.3 : 1.95; // in grid tiles
+    const halfFov = g.scanning ? 0.52 : 0.42; // radians
+    const dx = px - g.x;
+    const dy = py - g.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxDist) return false;
+
+    const toPlayer = Math.atan2(dy, dx);
+    const angleDiff = Math.abs(((toPlayer - g.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    if (angleDiff > halfFov) return false;
+
+    return hasLineOfSight(g.x, g.y, px, py);
+  }
+
+  function triggerSpotted(gx, gy, label = "SPOTTED!") {
+    mode = "caught";
+    phaseTransitionTimer = 1.15;
+    shakeTimer = 0.35;
+    lives--;
+    sfx.caught();
+    spawnParticles(Math.floor(gx), Math.floor(gy), "#f43f5e", 22);
+    spawnFloat(Math.floor(gx), Math.floor(gy), label, "#f43f5e");
+    updateHUD();
+  }
+
   function updatePatrolGuard(dt) {
     if (mode !== "study" && mode !== "stealth") return;
     if (!patrolGuard.route.length) return;
@@ -413,7 +469,7 @@
       }
     }
 
-    // Check direct collision between moving patrol guard and player during stealth
+    // Check direct collision AND raycast FOV detection during stealth
     if (mode === "stealth") {
       const hit = Collision.circleVsCircle(
         player.x,
@@ -424,14 +480,9 @@
         GUARD_RADIUS
       );
       if (hit.hit) {
-        mode = "caught";
-        phaseTransitionTimer = 1.15;
-        shakeTimer = 0.35;
-        lives--;
-        sfx.caught();
-        spawnParticles(Math.floor(patrolGuard.x), Math.floor(patrolGuard.y), "#f43f5e", 22);
-        spawnFloat(Math.floor(patrolGuard.x), Math.floor(patrolGuard.y), "CAUGHT!", "#f43f5e");
-        updateHUD();
+        triggerSpotted(patrolGuard.x, patrolGuard.y, "CAUGHT!");
+      } else if (isPlayerInGuardFOV(patrolGuard, player.x, player.y)) {
+        triggerSpotted(player.x, player.y, "SPOTTED!");
       }
     }
   }
@@ -1148,21 +1199,42 @@
       ctx.arc(0, 0, GUARD_RADIUS * TILE + (patrolGuard.scanning ? 11 : 8), 0, Math.PI * 2);
       ctx.fill();
 
-      // Scanning vision cone sweeping with the guard's facing angle
-      ctx.save();
-      ctx.rotate(patrolGuard.angle);
-      const coneLen = TILE * (patrolGuard.scanning ? 1.85 : 1.5);
-      const coneHalfAngle = patrolGuard.scanning ? 0.42 : 0.34;
-      const coneGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, coneLen);
-      coneGrad.addColorStop(0, patrolGuard.scanning ? "rgba(251, 191, 36, 0.42)" : "rgba(249, 115, 22, 0.34)");
-      coneGrad.addColorStop(1, "rgba(249, 115, 22, 0.02)");
-      ctx.fillStyle = coneGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, coneLen, -coneHalfAngle, coneHalfAngle);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      // Raycasted field-of-view cone clipped cleanly against walls and obstacles
+      {
+        const maxDist = patrolGuard.scanning ? 2.3 : 1.95;
+        const halfFov = patrolGuard.scanning ? 0.52 : 0.42;
+        const rays = 32;
+        const coneGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, maxDist * TILE);
+        if (mode === "caught") {
+          coneGrad.addColorStop(0, "rgba(244, 63, 94, 0.52)");
+          coneGrad.addColorStop(1, "rgba(244, 63, 94, 0.06)");
+        } else if (patrolGuard.scanning) {
+          coneGrad.addColorStop(0, "rgba(251, 191, 36, 0.44)");
+          coneGrad.addColorStop(1, "rgba(251, 191, 36, 0.04)");
+        } else {
+          coneGrad.addColorStop(0, "rgba(249, 115, 22, 0.36)");
+          coneGrad.addColorStop(1, "rgba(249, 115, 22, 0.03)");
+        }
+
+        ctx.fillStyle = coneGrad;
+        ctx.strokeStyle =
+          mode === "caught"
+            ? "rgba(244, 63, 94, 0.65)"
+            : patrolGuard.scanning
+              ? "rgba(251, 191, 36, 0.45)"
+              : "rgba(249, 115, 22, 0.32)";
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        for (let i = 0; i <= rays; i++) {
+          const a = patrolGuard.angle - halfFov + (halfFov * 2 * i) / rays;
+          const hit = castRayToWalls(patrolGuard.x, patrolGuard.y, a, maxDist);
+          ctx.lineTo((hit.x - patrolGuard.x) * TILE, (hit.y - patrolGuard.y) * TILE);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
 
       // Guard body
       ctx.fillStyle = "#f97316";
