@@ -360,11 +360,15 @@
       x: baseRoute[0].x + 0.5,
       y: baseRoute[0].y + 0.5,
       speed: 1.45 + Math.min(lvl - 1, 6) * 0.18,
+      investigateSpeed: 2.05 + Math.min(lvl - 1, 6) * 0.18,
       angle: 0,
       baseAngle: 0,
       pauseTimer: 0,
       pauseDuration: 0.95,
+      searchTimer: 0,
+      searchDuration: 2.2,
       scanning: false,
+      state: "patrol", // patrol | investigate | search | return
       route: baseRoute,
       routeIndex: 1,
     };
@@ -434,12 +438,78 @@
     updateHUD();
   }
 
+  // Helper to move guard smoothly toward (tx, ty) while respecting walls & bounds
+  function moveGuardToward(g, tx, ty, speed, dt) {
+    const dx = tx - g.x;
+    const dy = ty - g.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.08) return true;
+    const targetAngle = Math.atan2(dy, dx);
+    g.angle = lerpAngle(g.angle, targetAngle, dt * 9);
+    const step = Math.min(dist, speed * dt);
+    g.x += (dx / dist) * step;
+    g.y += (dy / dist) * step;
+    Collision.resolveAgainstWallsAndBounds(g, GUARD_RADIUS, walls);
+    return false;
+  }
+
   function updatePatrolGuard(dt) {
     if (mode !== "study" && mode !== "stealth") return;
     if (!patrolGuard.route.length) return;
 
-    // Pause & scan surroundings at each waypoint
-    if (patrolGuard.pauseTimer > 0) {
+    // If a last known location was saved during stealth, transition to investigate
+    if (mode === "stealth" && lastKnownPos && patrolGuard.state === "patrol") {
+      patrolGuard.state = "investigate";
+      patrolGuard.scanning = false;
+    }
+
+    if (patrolGuard.state === "investigate") {
+      if (!lastKnownPos) {
+        patrolGuard.state = "return";
+      } else {
+        const arrived = moveGuardToward(
+          patrolGuard,
+          lastKnownPos.x,
+          lastKnownPos.y,
+          patrolGuard.investigateSpeed,
+          dt
+        );
+        if (arrived) {
+          patrolGuard.state = "search";
+          patrolGuard.baseAngle = patrolGuard.angle;
+          patrolGuard.searchTimer = patrolGuard.searchDuration;
+          patrolGuard.scanning = true;
+          spawnFloat(Math.floor(patrolGuard.x), Math.floor(patrolGuard.y), "SEARCHING?", "#fbbf24");
+        }
+      }
+    } else if (patrolGuard.state === "search") {
+      patrolGuard.scanning = true;
+      patrolGuard.searchTimer -= dt;
+      const progress = 1 - Math.max(0, patrolGuard.searchTimer / patrolGuard.searchDuration);
+      // Wide lookout sweep while searching near the last known location
+      patrolGuard.angle = patrolGuard.baseAngle + Math.sin(progress * Math.PI * 3) * 1.45;
+      if (patrolGuard.searchTimer <= 0) {
+        patrolGuard.scanning = false;
+        lastKnownPos = null;
+        patrolGuard.state = "return";
+        spawnFloat(Math.floor(patrolGuard.x), Math.floor(patrolGuard.y), "CLEAR", "#94a3b8");
+      }
+    } else if (patrolGuard.state === "return") {
+      const target = patrolGuard.route[patrolGuard.routeIndex];
+      const arrived = moveGuardToward(
+        patrolGuard,
+        target.x + 0.5,
+        target.y + 0.5,
+        patrolGuard.speed,
+        dt
+      );
+      if (arrived) {
+        patrolGuard.state = "patrol";
+        patrolGuard.baseAngle = patrolGuard.angle;
+        patrolGuard.pauseTimer = patrolGuard.pauseDuration * 0.5;
+      }
+    } else if (patrolGuard.pauseTimer > 0) {
+      // Pause & scan surroundings at each waypoint
       patrolGuard.scanning = true;
       patrolGuard.pauseTimer -= dt;
       const progress = 1 - Math.max(0, patrolGuard.pauseTimer / patrolGuard.pauseDuration);
@@ -452,24 +522,17 @@
       }
     } else {
       const target = patrolGuard.route[patrolGuard.routeIndex];
-      const tx = target.x + 0.5;
-      const ty = target.y + 0.5;
-      const dx = tx - patrolGuard.x;
-      const dy = ty - patrolGuard.y;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist < 0.04) {
-        patrolGuard.x = tx;
-        patrolGuard.y = ty;
+      const arrived = moveGuardToward(
+        patrolGuard,
+        target.x + 0.5,
+        target.y + 0.5,
+        patrolGuard.speed,
+        dt
+      );
+      if (arrived) {
         patrolGuard.baseAngle = patrolGuard.angle;
         patrolGuard.pauseTimer = patrolGuard.pauseDuration;
         patrolGuard.scanning = true;
-      } else {
-        const targetAngle = Math.atan2(dy, dx);
-        patrolGuard.angle = lerpAngle(patrolGuard.angle, targetAngle, dt * 8);
-        const step = Math.min(dist, patrolGuard.speed * dt);
-        patrolGuard.x += (dx / dist) * step;
-        patrolGuard.y += (dy / dist) * step;
       }
     }
 
@@ -1259,6 +1322,21 @@
       ctx.lineTo(2, 6);
       ctx.closePath();
       ctx.fill();
+
+      // State indicator badge above guard when investigating or searching
+      ctx.restore();
+      if (patrolGuard.state === "investigate" || patrolGuard.state === "search") {
+        ctx.save();
+        ctx.translate(gx, gy - GUARD_RADIUS * TILE - 12);
+        ctx.fillStyle = patrolGuard.state === "investigate" ? "#f43f5e" : "#fbbf24";
+        ctx.font = "800 13px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(patrolGuard.state === "investigate" ? "!" : "?", 0, 0);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(gx, gy);
 
       ctx.restore();
     }
