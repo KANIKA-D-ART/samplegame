@@ -11,6 +11,7 @@
   const livesDisplay = document.getElementById("livesDisplay");
   const hintText = document.getElementById("hintText");
   const pulseBadge = document.getElementById("pulseBadge");
+  const restartBtn = document.getElementById("restartBtn");
   const soundToggle = document.getElementById("soundToggle");
 
   const startOverlay = document.getElementById("startOverlay");
@@ -1115,6 +1116,12 @@
 
   startBtn.addEventListener("click", startNewGame);
   retryBtn.addEventListener("click", startNewGame);
+  if (restartBtn) {
+    restartBtn.addEventListener("click", () => {
+      startNewGame();
+      restartBtn.blur();
+    });
+  }
   soundToggle.addEventListener("click", () => {
     soundEnabled = !soundEnabled;
     soundToggle.textContent = soundEnabled ? "🔊" : "🔇";
