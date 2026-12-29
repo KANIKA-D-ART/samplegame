@@ -123,6 +123,8 @@
     ],
     routeIndex: 1,
   };
+  // Last known player location remembered by the guard
+  let lastKnownPos = null; // { x, y, timestamp }
   let dangerTiles = new Set();
   let revealedDanger = new Set();
   let player = { x: 0, y: 0, vx: 0, vy: 0, angle: 0, hasKey: false };
@@ -420,6 +422,8 @@
   }
 
   function triggerSpotted(gx, gy, label = "SPOTTED!") {
+    // Record player's current position as the guard's last known location
+    lastKnownPos = { x: player.x, y: player.y, timestamp: time };
     mode = "caught";
     phaseTransitionTimer = 1.15;
     shakeTimer = 0.35;
@@ -499,6 +503,7 @@
     endOverlay.classList.add("hidden");
     score = 0;
     lives = 3;
+    lastKnownPos = null;
     startLevel(1);
   }
 
@@ -1255,6 +1260,70 @@
       ctx.closePath();
       ctx.fill();
 
+      ctx.restore();
+    }
+
+    // Draw last known player location marker remembered by the guard
+    if (lastKnownPos) {
+      const lx = OFFSET_X + lastKnownPos.x * TILE;
+      const ly = OFFSET_Y + lastKnownPos.y * TILE;
+      const gx = OFFSET_X + patrolGuard.x * TILE;
+      const gy = OFFSET_Y + patrolGuard.y * TILE;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 6);
+
+      ctx.save();
+      // Dashed memory line from guard to last known location while alerted
+      if (mode === "caught") {
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(lx, ly);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Pulsing outer ring
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + pulse * 0.45})`;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(lx, ly, 16 + pulse * 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Translucent marker fill
+      ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
+      ctx.beginPath();
+      ctx.arc(lx, ly, 15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crosshair lines
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(lx - 10, ly);
+      ctx.lineTo(lx + 10, ly);
+      ctx.moveTo(lx, ly - 10);
+      ctx.lineTo(lx, ly + 10);
+      ctx.stroke();
+
+      // Center dot
+      ctx.fillStyle = "#f43f5e";
+      ctx.beginPath();
+      ctx.arc(lx, ly, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp label badge
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      roundRect(lx - 19, ly - 32, 38, 15, 4);
+      ctx.fill();
+      ctx.fillStyle = "#fbbf24";
+      ctx.font = "800 9px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("? LKL", lx, ly - 24.5);
       ctx.restore();
     }
 
